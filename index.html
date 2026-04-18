@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>英語口說練習</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; }
+        .topic-select { margin-bottom: 20px; }
+        .question-card { border: 1px solid #ccc; padding: 16px; margin-bottom: 18px; border-radius: 8px; }
+        .words span { padding: 2px 4px; border-radius: 4px;}
+        .good { background: #d4edda; color: #155724;}
+        .bad { background: #f8d7da; color: #721c24;}
+        .listen-btn, .speak-btn, .gen-btn { padding: 8px 16px; margin-right: 6px; cursor: pointer;}
+        .listen-btn { background: #007bff; color: #fff; border: none; }
+        .speak-btn { background: #28a745; color: #fff; border: none; }
+        .gen-btn {background: #6c757d; color: #fff; border: none;}
+        .question-level { font-size: 0.9em; color: #888;}
+        .result { margin-top: 10px;}
+    </style>
+</head>
+<body>
+    <h2>主題式隨機英語口說練習</h2>
+    <div class="topic-select">
+        <label for="topic">請選擇主題：</label>
+        <select id="topic">
+            <option value="daily life">日常生活</option>
+            <option value="travel">旅行</option>
+            <option value="food">食物</option>
+            <option value="shopping">購物</option>
+            <option value="school">學校</option>
+            <option value="work">工作</option>
+            <option value="health">健康</option>
+            <option value="weather">天氣</option>
+            <option value="sports">運動</option>
+            <option value="relationship">人際關係</option>
+        </select>
+        <button class="gen-btn" onclick="generateQuestions()">產生題目</button>
+    </div>
+
+    <div id="questions-container"></div>
+
+<script>
+// 取得 GAS 後端資料
+async function generateQuestions() {
+    const topic = document.getElementById("topic").value;
+    const btn = document.querySelector(".gen-btn");
+    btn.disabled = true;
+    btn.textContent = "產生中…";
+    document.getElementById("questions-container").innerHTML = "載入中...";
+    try {
+        // 這裡設定你的GAS回傳 API 網址
+        const GAS_URL = 'https://script.google.com/macros/s/AKfycbwTTbo-CBP0o-8bahCRNADeXsAPJgYTxSP2W10cTrUC4fThTSuQdMkn0bYcsRroNlJW/exec';
+        const resp = await fetch(`${GAS_URL}?topic=${encodeURIComponent(topic)}`);
+        const result = await resp.json();
+        // result 格式: [{sentence: "...", level: "簡單"}, ...] 共5題
+        renderQuestions(result);
+    } catch(e) {
+        document.getElementById("questions-container").innerText = "載入失敗，請稍後再試";
+    }
+    btn.disabled = false;
+    btn.textContent = "產生題目";
+}
+
+// 用於記錄語音辨識物件
+let recognition;
+if ('webkitSpeechRecognition' in window) {
+    recognition = new webkitSpeechRecognition();
+} else if ('SpeechRecognition' in window) {
+    recognition = new SpeechRecognition();
+}
+if (recognition) {
+    recognition.lang = 'en-US';
+    recognition.continuous = false;
+    recognition.interimResults = false;
+}
+
+function renderQuestions(questions) {
+    const container = document.getElementById("questions-container");
+    container.innerHTML = "";
+    if (!questions || !Array.isArray(questions) || questions.length === 0) {
+        container.innerText = "目前找不到題目，請重新產生！";
+        return;
+    }
+    questions.forEach((q, idx) => {
+        // 每題構造
+        const card = document.createElement('div');
+        card.className = "question-card";
+        card.innerHTML = `
+            <div class="question-level">難度：${q.level || (idx === 0 ? '簡單' : idx === 4 ? '困難' : '普通')}</div>
+            <div class="question-sentence" id="sentence-${idx}">${escapeHTML(q.sentence)}</div>
+            <div style="margin-top:9px;">
+                <button class="listen-btn" onclick="playTTS('${escapeQuotes(q.sentence)}')">聆聽示範</button>
+                <button class="speak-btn" onclick="startASR(${idx}, '${escapeQuotes(q.sentence)}')">我來唸</button>
+            </div>
+            <div id="result-${idx}" class="result"></div>
+        `;
+        container.appendChild(card);
+    });
+}
+
+// Text-to-speech
+function playTTS(text) {
+    if ('speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'en-US';
+        utter.rate = 1.0;
+        utter.pitch = 1.0;
+        window.speechSynthesis.speak(utter);
+    } else {
+        alert("瀏覽器不支援語音合成");
+    }
+}
+
+// Speech-to-text and judgement logic
+function startASR(idx, answer) {
+    if (!recognition) {
+        alert("瀏覽器不支援語音辨識");
+        return;
+    }
+    // 禁用按鈕避免重複觸發
+    const speakBtn = document.querySelectorAll('.speak-btn')[idx];
+    speakBtn.disabled = true;
+    const resultDiv = document.getElementById('result-' + idx);
+    resultDiv.innerHTML = "請開始說話...";
+    recognition.onresult = function(event) {
+        // 取得辨識結果
+        const userSpeech = event.results[0][0].transcript.trim();
+        // 判斷每個單詞正確與否
+        compareWords(answer, userSpeech, resultDiv);
+        speakBtn.disabled = false;
+    };
+    recognition.onerror = function() {
+        resultDiv.innerHTML = "辨識失敗，請再試一次。";
+        speakBtn.disabled = false;
+    }
+    recognition.onend = function() {
+        speakBtn.disabled = false;
+    };
+    recognition.lang = 'en-US';
+    recognition.start();
+}
+
+function compareWords(answer, userSpeech, resultDiv) {
+    // 英文句子轉為單詞陣列
+    const ansWords = answer.replace(/[^\w\s']/g, '').toLowerCase().split(/\s+/);
+    const userWords = userSpeech.replace(/[^\w\s']/g, '').toLowerCase().split(/\s+/);
+    let output = '<div>你的答案：<span style="color:#007bff">'+escapeHTML(userSpeech)+'</span></div><div class="words">';
+    // 顯示逐字判斷
+    ansWords.forEach((word, i) => {
+        if (userWords[i] && similarity(word, userWords[i]) > 0.8) {
+            output += '<span class="good">'+escapeHTML(ansWords[i])+'</span> ';
+        } else {
+            output += '<span class="bad">'+escapeHTML(ansWords[i])+'</span> ';
+        }
+    });
+    output += '</div>';
+    resultDiv.innerHTML = output;
+}
+
+// 簡單相似度（Levenshtein Distance）的 ratio
+function similarity(a, b) {
+    if (a === b) return 1;
+    const dist = levenshtein(a, b);
+    return 1 - dist / Math.max(a.length, b.length, 1);
+}
+function levenshtein(a, b) {
+    const matrix = Array(a.length+1).fill().map(()=>Array(b.length+1));
+    for (let i=0;i<=a.length;i++) matrix[i][0] = i;
+    for (let j=0;j<=b.length;j++) matrix[0][j] = j;
+    for (let i=1;i<=a.length;i++)
+        for (let j=1;j<=b.length;j++)
+            matrix[i][j] = a[i-1] === b[j-1] ? matrix[i-1][j-1] : Math.min(
+                matrix[i-1][j]+1,
+                matrix[i][j-1]+1,
+                matrix[i-1][j-1]+1
+            );
+    return matrix[a.length][b.length];
+}
+function escapeHTML(text) {
+    return text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function escapeQuotes(text) {
+    return text.replace(/'/g, "\\'").replace(/"/g, '\\"');
+}
+</script>
+</body>
+</html>
